@@ -134,6 +134,9 @@ class PyInstallerBuilder:
         if request.icon_file:
             command.extend(["--icon", str(request.icon_file)])
 
+        for search_path in dependency_plan.search_paths:
+            command.extend(["--paths", str(search_path)])
+
         for module_name in sorted(dependency_plan.collect_all):
             command.extend(["--collect-all", module_name])
 

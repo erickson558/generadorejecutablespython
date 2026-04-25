@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime as dt
 import queue
+import re
 import threading
 import sys
 import tkinter as tk
@@ -14,8 +15,12 @@ from .builder import BuildExecutionError, BuildValidationError, PyInstallerBuild
 from .config_store import ConfigStore
 from .i18n import TranslationCatalog
 from .models import BuildRequest, BuildResult
+from .version import APP_VERSION_LABEL
 
 DONATE_URL = "https://www.paypal.com/donate/?hosted_button_id=ZABFRXC2P3JQN"
+WINDOW_GEOMETRY_PATTERN = re.compile(r"^(?P<width>\d+)x(?P<height>\d+)(?P<x>[+-]\d+)(?P<y>[+-]\d+)$")
+MIN_WINDOW_WIDTH = 820
+MIN_WINDOW_HEIGHT = 760
 
 
 def application_root() -> Path:
@@ -34,8 +39,9 @@ class ExecutableGeneratorApp(tk.Tk):
         self.translations = TranslationCatalog(self.root_dir / "genexe" / "locales")
         self.translations.set_language(self.config_data.language)
 
-        self.title(self._text("window_title"))
-        self.geometry(self.config_data.window_geometry or "800x900")
+        self.title(self._window_title())
+        # Keep a minimum usable size so the lower controls remain reachable.
+        self.minsize(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
         self.configure(bg="#F7F7F7")
         self._configure_styles()
         self._apply_window_icon()
@@ -47,6 +53,7 @@ class ExecutableGeneratorApp(tk.Tk):
         self.current_message = self._text("status_ready")
         self.version = max(1, int(self.config_data.version))
         self._status_timer_id: str | None = None
+        self._geometry_save_job: str | None = None
         self.language_choices = self.translations.available_languages()
         self.language_name_to_code = {label: code for code, label in self.language_choices.items()}
 
@@ -59,11 +66,17 @@ class ExecutableGeneratorApp(tk.Tk):
         self.language_var = tk.StringVar(value=self.language_choices.get(self.translations.language, "es"))
 
         self._build_ui()
+        self._restore_window_geometry()
+        self.bind("<Configure>", self._schedule_geometry_save)
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
         self._refresh_status(log_it=False)
         self.after(150, self._flush_events)
 
     def _text(self, key: str, **kwargs: object) -> str:
         return self.translations.text(key, **kwargs)
+
+    def _window_title(self) -> str:
+        return f"{self._text('window_title')} {APP_VERSION_LABEL}"
 
     def _apply_window_icon(self) -> None:
         # Reuse the ico in the project root when the app itself is compiled or run locally.
@@ -96,8 +109,13 @@ class ExecutableGeneratorApp(tk.Tk):
         canvas.configure(yscrollcommand=scroll.set)
 
         container = ttk.Frame(canvas, style="TFrame")
-        canvas.create_window((0, 0), window=container, anchor="nw")
+        container_window = canvas.create_window((0, 0), window=container, anchor="nw")
         container.bind("<Configure>", lambda _event: canvas.configure(scrollregion=canvas.bbox("all")))
+        # Keep the inner content stretched to the visible width so fields do not get clipped.
+        canvas.bind(
+            "<Configure>",
+            lambda event: canvas.itemconfigure(container_window, width=max(event.width - 4, MIN_WINDOW_WIDTH)),
+        )
 
         canvas.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
@@ -184,7 +202,7 @@ class ExecutableGeneratorApp(tk.Tk):
         )
         self.widgets["donate_button"].pack(side="left", padx=5)
         self.widgets["exit_button"] = ttk.Button(
-            buttons_frame, text=self._text("exit_button"), command=self.destroy
+            buttons_frame, text=self._text("exit_button"), command=self._on_close
         )
         self.widgets["exit_button"].pack(side="left", padx=5)
 
@@ -217,7 +235,7 @@ class ExecutableGeneratorApp(tk.Tk):
 
     def _apply_translations(self) -> None:
         # Update captions in place so the current build state and log are preserved.
-        self.title(self._text("window_title"))
+        self.title(self._window_title())
         self.language_choices = self.translations.available_languages()
         self.language_name_to_code = {label: code for code, label in self.language_choices.items()}
         self.language_combo.configure(values=list(self.language_choices.values()))
@@ -255,6 +273,45 @@ class ExecutableGeneratorApp(tk.Tk):
             return candidate
         return None
 
+    def _restore_window_geometry(self) -> None:
+        # Restore the previous size and position, but keep the window visible if the screen layout changed.
+        raw_geometry = self.config_data.window_geometry.strip() if self.config_data.window_geometry else ""
+        geometry_match = WINDOW_GEOMETRY_PATTERN.match(raw_geometry)
+        screen_width = self.winfo_screenwidth()
+        screen_height = self.winfo_screenheight()
+
+        if geometry_match:
+            width = max(int(geometry_match.group("width")), MIN_WINDOW_WIDTH)
+            height = max(int(geometry_match.group("height")), MIN_WINDOW_HEIGHT)
+            x_pos = int(geometry_match.group("x"))
+            y_pos = int(geometry_match.group("y"))
+
+            max_x = max(screen_width - width, 0)
+            max_y = max(screen_height - height, 0)
+            clamped_x = min(max(x_pos, 0), max_x)
+            clamped_y = min(max(y_pos, 0), max_y)
+            self.geometry(f"{width}x{height}+{clamped_x}+{clamped_y}")
+            return
+
+        default_width = max(MIN_WINDOW_WIDTH, 900)
+        default_height = max(MIN_WINDOW_HEIGHT, 820)
+        center_x = max((screen_width - default_width) // 2, 0)
+        center_y = max((screen_height - default_height) // 2, 0)
+        self.geometry(f"{default_width}x{default_height}+{center_x}+{center_y}")
+
+    def _schedule_geometry_save(self, event: tk.Event[tk.Misc]) -> None:
+        # Only persist top-level window geometry changes; child widget reflows should be ignored.
+        if event.widget is not self:
+            return
+        if self._geometry_save_job:
+            self.after_cancel(self._geometry_save_job)
+        self._geometry_save_job = self.after(250, self._persist_geometry)
+
+    def _persist_geometry(self) -> None:
+        self._geometry_save_job = None
+        self.config_data.window_geometry = self.geometry()
+        self.config_store.save(self.config_data)
+
     def _browse_py(self) -> None:
         selected = filedialog.askopenfilename(filetypes=[("Python", "*.py")])
         if selected:
@@ -273,6 +330,7 @@ class ExecutableGeneratorApp(tk.Tk):
             self.icon_file.set(selected)
 
     def _persist_config(self) -> None:
+        # Persist current form state and last visible window placement.
         self.config_data.py_file = self.py_file.get().strip()
         self.config_data.icon_file = self.icon_file.get().strip()
         self.config_data.console_option = self.console_opt.get()
@@ -283,6 +341,17 @@ class ExecutableGeneratorApp(tk.Tk):
         self.config_data.window_geometry = self.geometry()
         self.config_data.real_base_prefix = self.config_data.real_base_prefix or sys.base_prefix
         self.config_store.save(self.config_data)
+
+    def _current_base_prefix(self) -> Path:
+        # When running from source, prefer the current interpreter over stale config values.
+        if not getattr(sys, "frozen", False):
+            return Path(sys.base_prefix)
+
+        base_prefix_raw = self.config_data.real_base_prefix.strip() if self.config_data.real_base_prefix else ""
+        base_prefix = Path(base_prefix_raw) if base_prefix_raw else Path(sys.base_prefix)
+        if not base_prefix.exists():
+            return Path(sys.base_prefix)
+        return base_prefix
 
     def _save_config(self) -> None:
         self._persist_config()
@@ -323,11 +392,7 @@ class ExecutableGeneratorApp(tk.Tk):
         py_path = Path(self.py_file.get().strip())
         icon_raw = self.icon_file.get().strip()
         icon_path = Path(icon_raw) if icon_raw else self._detect_default_icon(py_path)
-
-        base_prefix_raw = self.config_data.real_base_prefix.strip() if self.config_data.real_base_prefix else ""
-        base_prefix = Path(base_prefix_raw) if base_prefix_raw else Path(sys.base_prefix)
-        if not base_prefix.exists():
-            base_prefix = Path(sys.base_prefix)
+        base_prefix = self._current_base_prefix()
 
         return BuildRequest(
             py_file=py_path,
@@ -396,6 +461,10 @@ class ExecutableGeneratorApp(tk.Tk):
     def _open_donation_link(self) -> None:
         webbrowser.open(DONATE_URL)
         self._refresh_status(self._text("status_donate_opened"))
+
+    def _on_close(self) -> None:
+        self._persist_config()
+        self.destroy()
 
     def _flush_events(self) -> None:
         while True:

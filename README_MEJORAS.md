@@ -1,5 +1,7 @@
 # Generador de Ejecutables Python - Mejora para proyectos python 2
 
+Version actual: V1.1.0
+
 ## 1. Analisis del proyecto
 
 ### Que hace actualmente
@@ -23,6 +25,8 @@ La aplicacion ya tenia una separacion base en el paquete `genexe`:
 3. La GUI ya estaba en hilo secundario para compilar, pero no tenia soporte multiidioma ni acciones auxiliares como donacion.
 4. El idioma de la interfaz no era configurable ni escalable.
 5. No existia un documento interno que dejara clara la arquitectura y el proceso de compilacion del propio generador.
+6. La posicion de la ventana no siempre se persistia al cerrar y el contenedor con scroll podia dejar componentes fuera de vista.
+7. La deteccion de Tcl/Tk podia usar un `base_prefix` viejo guardado en configuracion aunque la compilacion se ejecutara con otro Python.
 
 ### Riesgos de refactorizacion
 

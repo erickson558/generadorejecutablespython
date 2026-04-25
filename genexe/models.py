@@ -25,6 +25,7 @@ class BuildRequest:
 class DependencyPlan:
     imported_modules: set[str] = field(default_factory=set)
     local_modules: set[str] = field(default_factory=set)
+    search_paths: list[Path] = field(default_factory=list)
     third_party_modules: set[str] = field(default_factory=set)
     collect_all: set[str] = field(default_factory=set)
     hidden_imports: set[str] = field(default_factory=set)

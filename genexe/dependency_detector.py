@@ -6,6 +6,7 @@ import os
 import sys
 import sysconfig
 from pathlib import Path
+from typing import Iterable
 
 from .models import DependencyPlan
 
@@ -16,12 +17,13 @@ COPY_METADATA_MODULES = {"playwright"}
 
 
 def _read_source(py_file: Path) -> str:
-    for encoding in ("utf-8", "latin-1"):
+    # Accept UTF-8 files with BOM because many Windows editors save Python files that way.
+    for encoding in ("utf-8-sig", "utf-8", "latin-1"):
         try:
             return py_file.read_text(encoding=encoding)
         except UnicodeDecodeError:
             continue
-    return py_file.read_text(encoding="utf-8", errors="ignore")
+    return py_file.read_text(encoding="utf-8-sig", errors="ignore")
 
 
 def _parse_imports(py_file: Path) -> set[str]:
@@ -42,24 +44,48 @@ def _parse_imports(py_file: Path) -> set[str]:
     return imports
 
 
-def _resolve_local_entry(module_name: str, script_dir: Path) -> Path | None:
+def _resolve_local_entry(module_name: str, search_roots: Iterable[Path]) -> tuple[Path, Path] | None:
     parts = module_name.split(".")
-    module_file = script_dir.joinpath(*parts).with_suffix(".py")
-    package_file = script_dir.joinpath(*parts, "__init__.py")
-    if module_file.exists():
-        return module_file
-    if package_file.exists():
-        return package_file
+    for search_root in search_roots:
+        module_file = search_root.joinpath(*parts).with_suffix(".py")
+        package_file = search_root.joinpath(*parts, "__init__.py")
+        if module_file.exists():
+            return module_file, search_root
+        if package_file.exists():
+            return package_file, search_root
     return None
 
 
-def _collect_project_imports(entry_file: Path) -> tuple[set[str], set[str], set[Path]]:
+def _project_search_roots(entry_file: Path) -> list[Path]:
+    entry_dir = entry_file.parent.resolve()
+    roots: list[Path] = [entry_dir]
+    current = entry_dir.parent
+    while current and current != current.parent and len(roots) < 4:
+        roots.append(current)
+        current = current.parent
+    return roots
+
+
+def _ordered_unique_paths(paths: Iterable[Path]) -> list[Path]:
+    ordered: list[Path] = []
+    seen: set[Path] = set()
+    for path in paths:
+        resolved = path.resolve()
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        ordered.append(resolved)
+    return ordered
+
+
+def _collect_project_imports(entry_file: Path) -> tuple[set[str], set[str], set[Path], list[Path]]:
     # Walk local modules so resource-heavy imports nested in the project are also detected.
     local_modules: set[str] = set()
     external_imports: set[str] = set()
     visited_files: set[Path] = set()
     pending_files = [entry_file.resolve()]
-    script_dir = entry_file.parent
+    discovered_search_paths: list[Path] = [entry_file.parent.resolve()]
+    project_search_roots = _project_search_roots(entry_file)
 
     while pending_files:
         current_file = pending_files.pop()
@@ -72,17 +98,21 @@ def _collect_project_imports(entry_file: Path) -> tuple[set[str], set[str], set[
         except SyntaxError:
             continue
 
+        search_roots = _ordered_unique_paths([current_file.parent, *discovered_search_paths, *project_search_roots])
+
         for module_name in current_imports:
-            local_entry = _resolve_local_entry(module_name, script_dir)
+            local_entry = _resolve_local_entry(module_name, search_roots)
             if local_entry:
+                local_file, local_root = local_entry
                 local_modules.add(module_name)
-                resolved_local_entry = local_entry.resolve()
+                discovered_search_paths = _ordered_unique_paths([*discovered_search_paths, local_root])
+                resolved_local_entry = local_file.resolve()
                 if resolved_local_entry not in visited_files:
                     pending_files.append(resolved_local_entry)
                 continue
             external_imports.add(module_name)
 
-    return local_modules, external_imports, visited_files
+    return local_modules, external_imports, visited_files, discovered_search_paths
 
 
 def _is_local_module(module_name: str, script_dir: Path) -> bool:
@@ -154,8 +184,12 @@ def detect_dependencies(
     skip = {name.strip() for name in (skip_modules or set()) if name}
     script_dir = py_file.parent
     selected_base_prefix = base_prefix or Path(sys.base_prefix)
-    local_modules, imports, visited_files = _collect_project_imports(py_file)
-    plan = DependencyPlan(imported_modules=imports | local_modules, local_modules=local_modules)
+    local_modules, imports, visited_files, search_paths = _collect_project_imports(py_file)
+    plan = DependencyPlan(
+        imported_modules=imports | local_modules,
+        local_modules=local_modules,
+        search_paths=search_paths,
+    )
 
     if "tkinter" in imports:
         _add_tkinter_data(plan, selected_base_prefix)

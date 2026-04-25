@@ -8,6 +8,23 @@ from genexe.builder import BuildExecutionError, BuildValidationError, PyInstalle
 from genexe.config_store import ConfigStore
 from genexe.models import BuildRequest
 from genexe.ui import application_root, launch_app
+from genexe.version import APP_VERSION_LABEL
+
+
+def _current_base_prefix(config: ConfigStore | None = None) -> Path:
+    # When running from source, always prefer the interpreter that is executing the current build.
+    if not getattr(sys, "frozen", False):
+        return Path(sys.base_prefix)
+
+    if config is None:
+        return Path(sys.base_prefix)
+
+    config_data = config.load()
+    base_prefix_raw = config_data.real_base_prefix.strip() if config_data.real_base_prefix else ""
+    base_prefix = Path(base_prefix_raw) if base_prefix_raw else Path(sys.base_prefix)
+    if not base_prefix.exists():
+        return Path(sys.base_prefix)
+    return base_prefix
 
 
 def _build_from_cli(args: argparse.Namespace) -> int:
@@ -20,10 +37,7 @@ def _build_from_cli(args: argparse.Namespace) -> int:
     if args.icon:
         icon_path = Path(args.icon).expanduser().resolve()
 
-    base_prefix_raw = config.real_base_prefix.strip() if config.real_base_prefix else ""
-    base_prefix = Path(base_prefix_raw) if base_prefix_raw else Path(sys.base_prefix)
-    if not base_prefix.exists():
-        base_prefix = Path(sys.base_prefix)
+    base_prefix = _current_base_prefix(config_store)
 
     request = BuildRequest(
         py_file=script_path,
@@ -49,7 +63,12 @@ def _build_from_cli(args: argparse.Namespace) -> int:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Generador de ejecutables .exe para scripts de Python."
+        description=f"Generador de ejecutables .exe para scripts de Python ({APP_VERSION_LABEL})."
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"Generador de Ejecutables Python {APP_VERSION_LABEL}",
     )
     parser.add_argument(
         "--build",
