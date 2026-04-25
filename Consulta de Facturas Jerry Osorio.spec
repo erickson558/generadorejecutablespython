@@ -1,0 +1,39 @@
+# -*- mode: python ; coding: utf-8 -*-
+
+
+a = Analysis(
+    ['D:/OneDrive/Regional/1 pendientes para analisis/proyectospython/autogeneradordefacturasSAT/consultafacturas.py'],
+    pathex=[],
+    binaries=[],
+    datas=[('C:\\Users\\erickson\\AppData\\Local\\Temp\\_MEI15032402\\tcl\\tcl8.6', 'tcl/tcl8.6'), ('C:\\Users\\erickson\\AppData\\Local\\ms-playwright', 'ms-playwright')],
+    hiddenimports=[],
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=[],
+    noarchive=False,
+    optimize=0,
+)
+pyz = PYZ(a.pure)
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    a.binaries,
+    a.datas,
+    [],
+    name='Consulta de Facturas Jerry Osorio',
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=True,
+    upx_exclude=[],
+    runtime_tmpdir=None,
+    console=False,
+    disable_windowed_traceback=False,
+    argv_emulation=False,
+    target_arch=None,
+    codesign_identity=None,
+    entitlements_file=None,
+    icon=['D:\\OneDrive\\Regional\\1 pendientes para analisis\\proyectospython\\autogeneradordefacturasSAT\\consultafacturas.ico'],
+)

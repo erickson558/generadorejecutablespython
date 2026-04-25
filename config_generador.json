@@ -1,0 +1,23 @@
+{
+    "py_file": "D:/OneDrive/Regional/1 pendientes para analisis/proyectospython/whatsupgoldmonitor/whatsupgoldmonitor.py",
+    "icon_file": "D:/OneDrive/Regional/1 pendientes para analisis/proyectospython/whatsupgoldmonitor/whatsupgoldmonitor.ico",
+    "console_option": false,
+    "version": 382,
+    "extra_params": "  ",
+    "exe_title": "whatsupgoldmonitor",
+    "window_geometry": "700x650",
+    "theme": "dark",
+    "real_base_prefix": "C:\\Users\\erickson\\AppData\\Local\\Programs\\Python\\Python313",
+    "skip_modules": [
+        "sys",
+        "datetime",
+        "zipfile",
+        "threading",
+        "os",
+        "logging",
+        "ast",
+        "json",
+        "shlex",
+        "subprocess"
+    ]
+}
